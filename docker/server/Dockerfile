@@ -25,6 +25,10 @@ ENV HUSKY=0
 ENV CI=true
 RUN corepack enable
 WORKDIR /app
+# Every `pnpm install` in this file mounts the same cache at /pnpm/store, the
+# store pnpm uses when PNPM_HOME is /pnpm. A package downloaded once stays
+# there between builds, so an install only fetches what the store lacks. The
+# cache is not part of any layer, so the image does not grow from it.
 # The library and the app take their lint and format configuration from
 # packages/standards, which their installs copy in through a file: override.
 # It has no build step, so the whole folder goes in before any install.
@@ -32,7 +36,8 @@ COPY packages/standards ./packages/standards
 # Manifests, lockfiles and workspace settings only, so this install layer is
 # reused until a dependency changes.
 COPY packages/typescript/package.json packages/typescript/pnpm-lock.yaml      packages/typescript/pnpm-workspace.yaml ./packages/typescript/
-RUN cd packages/typescript && pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd packages/typescript && pnpm install --frozen-lockfile
 COPY packages/typescript ./packages/typescript
 RUN cd packages/typescript && pnpm run build
 # No manifest-only pre-copy for these two, unlike packages/typescript above.
@@ -51,7 +56,8 @@ COPY packages/svelte ./packages/svelte
 COPY docs/errors/error-codes.json ./docs/errors/error-codes.json
 # --ignore-scripts, because the package's `prepare` hook writes its i18n
 # catalogues from sources, and `pnpm run build` writes them anyway.
-RUN cd packages/svelte && pnpm install --frozen-lockfile --ignore-scripts && pnpm run build
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd packages/svelte && pnpm install --frozen-lockfile --ignore-scripts && pnpm run build
 
 # The core's own application, which the Go binary embeds and serves at /
 # (ADR-20260911-4p6 rule 33).
@@ -59,39 +65,68 @@ FROM packages-builder AS app-builder
 # The app reads the Fractal module's routes through this client, linked from
 # here the way the SDK is.
 COPY packages/fractal/client ./packages/fractal/client
-RUN cd packages/fractal/client && pnpm install --frozen-lockfile && pnpm run build
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd packages/fractal/client && pnpm install --frozen-lockfile && pnpm run build
 COPY frontend ./frontend
-RUN cd frontend && pnpm install --frozen-lockfile && pnpm run build && test -f dist/index.html
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd frontend && pnpm install --frozen-lockfile && pnpm run build && test -f dist/index.html
 
-# The browser halves of the extensions the image carries in /opt/modules. A
-# stage apart from app-builder, so an edit to one rebuilds neither the other
-# nor the library. Each folder lands whole before its install, for the kaniko
-# reason given above packages/svelte; each vite build also reads ../module.yaml.
-FROM packages-builder AS extensions-builder
+# The browser halves of the extensions the image carries in /opt/modules, one
+# stage each. Stages that do not depend on each other build in parallel, so the
+# nine take as long as the slowest one. An edit to one extension rebuilds only
+# its own stage, not the app, the library or the other extensions. Each folder
+# lands whole before its install, for the kaniko reason given above
+# packages/svelte; each vite build also reads ../module.yaml.
+FROM packages-builder AS fleet-stats-ui
 COPY extensions/fleet-stats ./extensions/fleet-stats
-RUN cd extensions/fleet-stats/ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/fleet-stats/ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+
+FROM packages-builder AS easyprint-ui
 COPY extensions/easyprint ./extensions/easyprint
-RUN cd extensions/easyprint/ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/easyprint/ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+
+FROM packages-builder AS parts-ui
 COPY extensions/parts ./extensions/parts
-RUN cd extensions/parts/client && pnpm install --frozen-lockfile && pnpm run build && \
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/parts/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+
+FROM packages-builder AS buddy-debug-logs-ui
 COPY extensions/buddy-debug-logs ./extensions/buddy-debug-logs
-RUN cd extensions/buddy-debug-logs/client && pnpm install --frozen-lockfile && pnpm run build && \
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/buddy-debug-logs/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+
+FROM packages-builder AS threemf-ui
 COPY extensions/threemf ./extensions/threemf
-RUN cd extensions/threemf/client && pnpm install --frozen-lockfile && pnpm run build && \
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/threemf/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+
+FROM packages-builder AS server-slicing-ui
 COPY extensions/server-slicing ./extensions/server-slicing
-RUN cd extensions/server-slicing/client && pnpm install --frozen-lockfile && pnpm run build && \
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/server-slicing/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+
+FROM packages-builder AS materials-ui
 COPY extensions/materials ./extensions/materials
-RUN cd extensions/materials/client && pnpm install --frozen-lockfile && pnpm run build && \
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/materials/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+
+FROM packages-builder AS buddy3d-camera-ui
 COPY extensions/buddy3d-camera ./extensions/buddy3d-camera
-RUN cd extensions/buddy3d-camera/client && pnpm install --frozen-lockfile && pnpm run build && \
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/buddy3d-camera/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+
+FROM packages-builder AS simple-queue-ui
 COPY extensions/simple-queue ./extensions/simple-queue
-RUN cd extensions/simple-queue/client && pnpm install --frozen-lockfile && pnpm run build && \
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/simple-queue/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
 
 # Build Go server (matches Makefile: go build -o bin/server ./cmd/prusa-connect)
@@ -136,6 +171,12 @@ RUN go mod download
 # Copy all source files
 COPY . ./
 
+# Every Go step below mounts the same compile cache. It stays between builds, so
+# a build after a small edit compiles only the packages that changed. The cache
+# is not part of a layer. The module cache is not mounted: it stays in the
+# layer `go mod download` wrote above, so a build reuses that layer and fetches
+# no module again until go.sum changes.
+
 # The core's own application, into the directory //go:embed reads. It lands
 # after `COPY . ./`, which brings in the host's placeholder-only directory, and
 # before `go build`, which embeds it. Without it the binary compiles and serves
@@ -144,7 +185,8 @@ COPY --from=app-builder /app/frontend/dist ./internal/transport/http/httpapi/app
 
 # Each text file of the app is replaced with a gzip copy, which the server
 # sends to a browser as it is stored.
-RUN go run ./cmd/compress-app ./internal/transport/http/httpapi/appdist
+RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
+    go run ./cmd/compress-app ./internal/transport/http/httpapi/appdist
 
 # Build with config-driven feature tags (matches `make build-config`).
 #
@@ -177,7 +219,8 @@ ARG DOCS_URL=https://beta.prusa3d.com/connect-local/docs/{version}/
 # for linux/arm/v7, and GOARM takes the number alone. Empty on amd64 and arm64,
 # where Go ignores GOARM.
 ARG TARGETOS TARGETARCH TARGETVARIANT
-RUN TAGS="$(go run ./cmd/detect-build-tags --config "$CONFIG_FILE" --variant full --extra "$EXTRA_BUILD_TAGS")" && \
+RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
+    TAGS="$(go run ./cmd/detect-build-tags --config "$CONFIG_FILE" --variant full --extra "$EXTRA_BUILD_TAGS")" && \
     echo "Building with tags: full $TAGS" && \
     GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" CGO_ENABLED=0 \
     go build -v -tags "full $TAGS" \
@@ -190,50 +233,57 @@ RUN TAGS="$(go run ./cmd/detect-build-tags --config "$CONFIG_FILE" --variant ful
 # above already fetched. So the build downloads nothing. The binary is named
 # for the image's platform: the export at the start of each step points Go at
 # it, and `go env` then reports it.
-COPY --from=extensions-builder /app/extensions/parts/ui/dist ./extensions/parts/ui/dist
-RUN export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
+COPY --from=parts-ui /app/extensions/parts/ui/dist ./extensions/parts/ui/dist
+RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/parts_$(go env GOOS)_$(go env GOARCH)" && \
     CGO_ENABLED=0 go -C extensions/parts build -o "$BINARY" . && \
     sh extensions/scripts/pack-release.sh extensions/parts/ui/dist "$BINARY" /opt/modules/parts
 
 # The Prusa printer logs release, laid out the same way.
-COPY --from=extensions-builder /app/extensions/buddy-debug-logs/ui/dist ./extensions/buddy-debug-logs/ui/dist
-RUN export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
+COPY --from=buddy-debug-logs-ui /app/extensions/buddy-debug-logs/ui/dist ./extensions/buddy-debug-logs/ui/dist
+RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/buddy-debug-logs_$(go env GOOS)_$(go env GOARCH)" && \
     CGO_ENABLED=0 go -C extensions/buddy-debug-logs build -o "$BINARY" . && \
     sh extensions/scripts/pack-release.sh extensions/buddy-debug-logs/ui/dist "$BINARY" /opt/modules/buddy-debug-logs
 
 # The 3MF projects release, laid out the same way. Its Go module needs the sdk
 # alone.
-COPY --from=extensions-builder /app/extensions/threemf/ui/dist ./extensions/threemf/ui/dist
-RUN export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
+COPY --from=threemf-ui /app/extensions/threemf/ui/dist ./extensions/threemf/ui/dist
+RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/threemf_$(go env GOOS)_$(go env GOARCH)" && \
     CGO_ENABLED=0 go -C extensions/threemf build -o "$BINARY" . && \
     sh extensions/scripts/pack-release.sh extensions/threemf/ui/dist "$BINARY" /opt/modules/threemf
 
 # The server-slicing release, laid out the same way. It carries no PrusaSlicer.
-COPY --from=extensions-builder /app/extensions/server-slicing/ui/dist ./extensions/server-slicing/ui/dist
-RUN export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
+COPY --from=server-slicing-ui /app/extensions/server-slicing/ui/dist ./extensions/server-slicing/ui/dist
+RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/server-slicing_$(go env GOOS)_$(go env GOARCH)" && \
     CGO_ENABLED=0 go -C extensions/server-slicing build -o "$BINARY" . && \
     sh extensions/scripts/pack-release.sh extensions/server-slicing/ui/dist "$BINARY" /opt/modules/server-slicing
 
 # The materials release, laid out the same way.
-COPY --from=extensions-builder /app/extensions/materials/ui/dist ./extensions/materials/ui/dist
-RUN export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
+COPY --from=materials-ui /app/extensions/materials/ui/dist ./extensions/materials/ui/dist
+RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/materials_$(go env GOOS)_$(go env GOARCH)" && \
     CGO_ENABLED=0 go -C extensions/materials build -o "$BINARY" . && \
     sh extensions/scripts/pack-release.sh extensions/materials/ui/dist "$BINARY" /opt/modules/materials
 # The print queue release, laid out the same way.
-COPY --from=extensions-builder /app/extensions/simple-queue/ui/dist ./extensions/simple-queue/ui/dist
-RUN export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
+COPY --from=simple-queue-ui /app/extensions/simple-queue/ui/dist ./extensions/simple-queue/ui/dist
+RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/simple-queue_$(go env GOOS)_$(go env GOARCH)" && \
     CGO_ENABLED=0 go -C extensions/simple-queue build -o "$BINARY" . && \
     sh extensions/scripts/pack-release.sh extensions/simple-queue/ui/dist "$BINARY" /opt/modules/simple-queue
 
 # The Buddy3D camera release, laid out the same way.
-COPY --from=extensions-builder /app/extensions/buddy3d-camera/ui/dist ./extensions/buddy3d-camera/ui/dist
-RUN export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
+COPY --from=buddy3d-camera-ui /app/extensions/buddy3d-camera/ui/dist ./extensions/buddy3d-camera/ui/dist
+RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/buddy3d-camera_$(go env GOOS)_$(go env GOARCH)" && \
     CGO_ENABLED=0 go -C extensions/buddy3d-camera build -o "$BINARY" . && \
     sh extensions/scripts/pack-release.sh extensions/buddy3d-camera/ui/dist "$BINARY" /opt/modules/buddy3d-camera
@@ -241,7 +291,8 @@ RUN export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
 # The Fractal release. It has no web page, so its bundle is the manifest and
 # the route document alone. Its NATS dependencies are not the core's, so this
 # build downloads them.
-RUN export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
+RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/fractal_$(go env GOOS)_$(go env GOARCH)" && \
     CGO_ENABLED=0 go -C packages/fractal build -o "$BINARY" . && \
     mkdir /tmp/fractal-bundle && \
@@ -264,8 +315,8 @@ COPY --from=builder /prusa_connect /prusa_connect
 # the operator's `core.modules_local` names them: the Extensions page then
 # offers each, and switching one on installs a copy into `core.modules`. Owned
 # by root, readable by the runtime user, because nothing writes here.
-COPY --from=extensions-builder /app/extensions/fleet-stats/ui/dist /opt/modules/fleet-stats
-COPY --from=extensions-builder /app/extensions/easyprint/ui/dist /opt/modules/easyprint
+COPY --from=fleet-stats-ui /app/extensions/fleet-stats/ui/dist /opt/modules/fleet-stats
+COPY --from=easyprint-ui /app/extensions/easyprint/ui/dist /opt/modules/easyprint
 COPY --from=builder /opt/modules/parts /opt/modules/parts
 COPY --from=builder /opt/modules/buddy-debug-logs /opt/modules/buddy-debug-logs
 COPY --from=builder /opt/modules/threemf /opt/modules/threemf
