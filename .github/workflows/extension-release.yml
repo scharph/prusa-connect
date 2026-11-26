@@ -143,11 +143,12 @@ jobs:
       dry-run: ${{ inputs.dry_run }}
       # Run in extensions/<name>. The ui links the two libraries through its
       # pnpm-workspace.yaml overrides and needs their dist; the typed client
-      # is built when the extension has one. Every project pins pnpm 11.3.0.
+      # is built when the extension has one. Corepack reads each project's pin.
       bundle-command: >-
         set -e;
         export COREPACK_ENABLE_DOWNLOAD_PROMPT=0;
-        pnpm() { corepack pnpm@11.3.0 "$@"; };
+        corepack install -g pnpm@11.3.0;
+        pnpm() { corepack pnpm "$@"; };
         (cd ../../packages/svelte && pnpm install --frozen-lockfile && pnpm run build);
         (cd ../../packages/typescript && pnpm install --frozen-lockfile && pnpm run build);
         if [ -d client ]; then (cd client && pnpm install --frozen-lockfile && pnpm run build); fi;

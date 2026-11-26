@@ -23,6 +23,7 @@ ENV PNPM_HOME=/pnpm
 ENV PATH="$PNPM_HOME:$PATH"
 ENV HUSKY=0
 ENV CI=true
+ENV COREPACK_DEFAULT_TO_LATEST=0
 RUN corepack enable
 WORKDIR /app
 # Every `pnpm install` in this file mounts the same cache at /pnpm/store, the
@@ -36,6 +37,8 @@ COPY packages/standards ./packages/standards
 # Manifests, lockfiles and workspace settings only, so this install layer is
 # reused until a dependency changes.
 COPY packages/typescript/package.json packages/typescript/pnpm-lock.yaml      packages/typescript/pnpm-workspace.yaml ./packages/typescript/
+# Clients without a packageManager field use the SDK's pinned pnpm version.
+RUN corepack install -g "$(node -p 'require("./packages/typescript/package.json").packageManager')"
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     cd packages/typescript && pnpm install --frozen-lockfile
 COPY packages/typescript ./packages/typescript
@@ -74,57 +77,74 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 # The browser halves of the extensions the image carries in /opt/modules, one
 # stage each. Stages that do not depend on each other build in parallel, so the
 # nine take as long as the slowest one. An edit to one extension rebuilds only
-# its own stage, not the app, the library or the other extensions. Each folder
-# lands whole before its install, for the kaniko reason given above
-# packages/svelte; each vite build also reads ../module.yaml.
+# its own stage, not the app, the library or the other extensions. The UI and
+# client folders land whole before install for the kaniko reason given above
+# packages/svelte. Each vite build also reads ../module.yaml.
 FROM packages-builder AS fleet-stats-ui
-COPY extensions/fleet-stats ./extensions/fleet-stats
+COPY extensions/fleet-stats/ui ./extensions/fleet-stats/ui
+COPY extensions/fleet-stats/module.yaml ./extensions/fleet-stats/module.yaml
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     cd extensions/fleet-stats/ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
 
 FROM packages-builder AS easyprint-ui
-COPY extensions/easyprint ./extensions/easyprint
+COPY extensions/easyprint/ui ./extensions/easyprint/ui
+COPY extensions/easyprint/module.yaml ./extensions/easyprint/module.yaml
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     cd extensions/easyprint/ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
 
 FROM packages-builder AS parts-ui
-COPY extensions/parts ./extensions/parts
+COPY extensions/parts/client ./extensions/parts/client
+COPY extensions/parts/ui ./extensions/parts/ui
+COPY extensions/parts/module.yaml ./extensions/parts/module.yaml
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     cd extensions/parts/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
 
 FROM packages-builder AS buddy-debug-logs-ui
-COPY extensions/buddy-debug-logs ./extensions/buddy-debug-logs
+COPY extensions/buddy-debug-logs/client ./extensions/buddy-debug-logs/client
+COPY extensions/buddy-debug-logs/ui ./extensions/buddy-debug-logs/ui
+COPY extensions/buddy-debug-logs/module.yaml ./extensions/buddy-debug-logs/module.yaml
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     cd extensions/buddy-debug-logs/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
 
 FROM packages-builder AS threemf-ui
-COPY extensions/threemf ./extensions/threemf
+COPY extensions/threemf/client ./extensions/threemf/client
+COPY extensions/threemf/ui ./extensions/threemf/ui
+COPY extensions/threemf/module.yaml ./extensions/threemf/module.yaml
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     cd extensions/threemf/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
 
 FROM packages-builder AS server-slicing-ui
-COPY extensions/server-slicing ./extensions/server-slicing
+COPY extensions/server-slicing/client ./extensions/server-slicing/client
+COPY extensions/server-slicing/ui ./extensions/server-slicing/ui
+COPY extensions/server-slicing/module.yaml ./extensions/server-slicing/module.yaml
+COPY extensions/server-slicing/openapi.json ./extensions/server-slicing/openapi.json
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     cd extensions/server-slicing/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
 
 FROM packages-builder AS materials-ui
-COPY extensions/materials ./extensions/materials
+COPY extensions/materials/client ./extensions/materials/client
+COPY extensions/materials/ui ./extensions/materials/ui
+COPY extensions/materials/module.yaml ./extensions/materials/module.yaml
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     cd extensions/materials/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
 
 FROM packages-builder AS buddy3d-camera-ui
-COPY extensions/buddy3d-camera ./extensions/buddy3d-camera
+COPY extensions/buddy3d-camera/client ./extensions/buddy3d-camera/client
+COPY extensions/buddy3d-camera/ui ./extensions/buddy3d-camera/ui
+COPY extensions/buddy3d-camera/module.yaml ./extensions/buddy3d-camera/module.yaml
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     cd extensions/buddy3d-camera/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
 
 FROM packages-builder AS simple-queue-ui
-COPY extensions/simple-queue ./extensions/simple-queue
+COPY extensions/simple-queue/client ./extensions/simple-queue/client
+COPY extensions/simple-queue/ui ./extensions/simple-queue/ui
+COPY extensions/simple-queue/module.yaml ./extensions/simple-queue/module.yaml
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     cd extensions/simple-queue/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
