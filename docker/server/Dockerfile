@@ -3,6 +3,7 @@
 # Go toolchain version, kept in step with the `go` directive in go.mod.
 # `scripts/check-go-version.sh` enforces it.
 ARG GO_VERSION=1.26.11
+ARG PCL_BUILD_MODE=fast
 
 # The component library and the client SDK, built once for the two stages
 # below: the core's own application and the bundled extensions both read them
@@ -129,6 +130,59 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     cd extensions/simple-queue/client && pnpm install --frozen-lockfile && pnpm run build && \
     cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
 
+# Collect the independent extension builds for the default build mode.
+FROM packages-builder AS extensions-ui-fast
+COPY --from=fleet-stats-ui /app/extensions/fleet-stats/ui/dist ./extensions/fleet-stats/ui/dist
+COPY --from=easyprint-ui /app/extensions/easyprint/ui/dist ./extensions/easyprint/ui/dist
+COPY --from=parts-ui /app/extensions/parts/ui/dist ./extensions/parts/ui/dist
+COPY --from=buddy-debug-logs-ui /app/extensions/buddy-debug-logs/ui/dist ./extensions/buddy-debug-logs/ui/dist
+COPY --from=threemf-ui /app/extensions/threemf/ui/dist ./extensions/threemf/ui/dist
+COPY --from=server-slicing-ui /app/extensions/server-slicing/ui/dist ./extensions/server-slicing/ui/dist
+COPY --from=materials-ui /app/extensions/materials/ui/dist ./extensions/materials/ui/dist
+COPY --from=buddy3d-camera-ui /app/extensions/buddy3d-camera/ui/dist ./extensions/buddy3d-camera/ui/dist
+COPY --from=simple-queue-ui /app/extensions/simple-queue/ui/dist ./extensions/simple-queue/ui/dist
+
+# Build the same UIs in sequence for hosts with limited memory. Starting from
+# app-builder keeps these builds from overlapping with the frontend build.
+FROM app-builder AS extensions-ui-low-memory
+COPY extensions/fleet-stats ./extensions/fleet-stats
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/fleet-stats/ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+COPY extensions/easyprint ./extensions/easyprint
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/easyprint/ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+COPY extensions/parts ./extensions/parts
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/parts/client && pnpm install --frozen-lockfile && pnpm run build && \
+    cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+COPY extensions/buddy-debug-logs ./extensions/buddy-debug-logs
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/buddy-debug-logs/client && pnpm install --frozen-lockfile && pnpm run build && \
+    cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+COPY extensions/threemf ./extensions/threemf
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/threemf/client && pnpm install --frozen-lockfile && pnpm run build && \
+    cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+COPY extensions/server-slicing ./extensions/server-slicing
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/server-slicing/client && pnpm install --frozen-lockfile && pnpm run build && \
+    cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+COPY extensions/materials ./extensions/materials
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/materials/client && pnpm install --frozen-lockfile && pnpm run build && \
+    cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+COPY extensions/buddy3d-camera ./extensions/buddy3d-camera
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/buddy3d-camera/client && pnpm install --frozen-lockfile && pnpm run build && \
+    cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+COPY extensions/simple-queue ./extensions/simple-queue
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    cd extensions/simple-queue/client && pnpm install --frozen-lockfile && pnpm run build && \
+    cd ../ui && pnpm install --frozen-lockfile && pnpm run build && test -f dist/ui/index.js
+
+# Select the fast stages by default or the serial stages for low-memory builds.
+FROM extensions-ui-${PCL_BUILD_MODE} AS extension-ui
+
 # Build Go server (matches Makefile: go build -o bin/server ./cmd/prusa-connect)
 # The -trixie variant matches the debian:trixie-slim runtime stage below. The
 # build links no cgo, so the binary is static and the two glibcs never have to
@@ -233,7 +287,7 @@ RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
 # above already fetched. So the build downloads nothing. The binary is named
 # for the image's platform: the export at the start of each step points Go at
 # it, and `go env` then reports it.
-COPY --from=parts-ui /app/extensions/parts/ui/dist ./extensions/parts/ui/dist
+COPY --from=extension-ui /app/extensions/parts/ui/dist ./extensions/parts/ui/dist
 RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
     export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/parts_$(go env GOOS)_$(go env GOARCH)" && \
@@ -241,7 +295,7 @@ RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
     sh extensions/scripts/pack-release.sh extensions/parts/ui/dist "$BINARY" /opt/modules/parts
 
 # The Prusa printer logs release, laid out the same way.
-COPY --from=buddy-debug-logs-ui /app/extensions/buddy-debug-logs/ui/dist ./extensions/buddy-debug-logs/ui/dist
+COPY --from=extension-ui /app/extensions/buddy-debug-logs/ui/dist ./extensions/buddy-debug-logs/ui/dist
 RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
     export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/buddy-debug-logs_$(go env GOOS)_$(go env GOARCH)" && \
@@ -250,7 +304,7 @@ RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
 
 # The 3MF projects release, laid out the same way. Its Go module needs the sdk
 # alone.
-COPY --from=threemf-ui /app/extensions/threemf/ui/dist ./extensions/threemf/ui/dist
+COPY --from=extension-ui /app/extensions/threemf/ui/dist ./extensions/threemf/ui/dist
 RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
     export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/threemf_$(go env GOOS)_$(go env GOARCH)" && \
@@ -258,7 +312,7 @@ RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
     sh extensions/scripts/pack-release.sh extensions/threemf/ui/dist "$BINARY" /opt/modules/threemf
 
 # The server-slicing release, laid out the same way. It carries no PrusaSlicer.
-COPY --from=server-slicing-ui /app/extensions/server-slicing/ui/dist ./extensions/server-slicing/ui/dist
+COPY --from=extension-ui /app/extensions/server-slicing/ui/dist ./extensions/server-slicing/ui/dist
 RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
     export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/server-slicing_$(go env GOOS)_$(go env GOARCH)" && \
@@ -266,14 +320,14 @@ RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
     sh extensions/scripts/pack-release.sh extensions/server-slicing/ui/dist "$BINARY" /opt/modules/server-slicing
 
 # The materials release, laid out the same way.
-COPY --from=materials-ui /app/extensions/materials/ui/dist ./extensions/materials/ui/dist
+COPY --from=extension-ui /app/extensions/materials/ui/dist ./extensions/materials/ui/dist
 RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
     export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/materials_$(go env GOOS)_$(go env GOARCH)" && \
     CGO_ENABLED=0 go -C extensions/materials build -o "$BINARY" . && \
     sh extensions/scripts/pack-release.sh extensions/materials/ui/dist "$BINARY" /opt/modules/materials
 # The print queue release, laid out the same way.
-COPY --from=simple-queue-ui /app/extensions/simple-queue/ui/dist ./extensions/simple-queue/ui/dist
+COPY --from=extension-ui /app/extensions/simple-queue/ui/dist ./extensions/simple-queue/ui/dist
 RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
     export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/simple-queue_$(go env GOOS)_$(go env GOARCH)" && \
@@ -281,7 +335,7 @@ RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
     sh extensions/scripts/pack-release.sh extensions/simple-queue/ui/dist "$BINARY" /opt/modules/simple-queue
 
 # The Buddy3D camera release, laid out the same way.
-COPY --from=buddy3d-camera-ui /app/extensions/buddy3d-camera/ui/dist ./extensions/buddy3d-camera/ui/dist
+COPY --from=extension-ui /app/extensions/buddy3d-camera/ui/dist ./extensions/buddy3d-camera/ui/dist
 RUN --mount=type=cache,id=go-build,target=/root/.cache/go-build \
     export GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" && \
     BINARY="/tmp/buddy3d-camera_$(go env GOOS)_$(go env GOARCH)" && \
@@ -315,8 +369,8 @@ COPY --from=builder /prusa_connect /prusa_connect
 # the operator's `core.modules_local` names them: the Extensions page then
 # offers each, and switching one on installs a copy into `core.modules`. Owned
 # by root, readable by the runtime user, because nothing writes here.
-COPY --from=fleet-stats-ui /app/extensions/fleet-stats/ui/dist /opt/modules/fleet-stats
-COPY --from=easyprint-ui /app/extensions/easyprint/ui/dist /opt/modules/easyprint
+COPY --from=extension-ui /app/extensions/fleet-stats/ui/dist /opt/modules/fleet-stats
+COPY --from=extension-ui /app/extensions/easyprint/ui/dist /opt/modules/easyprint
 COPY --from=builder /opt/modules/parts /opt/modules/parts
 COPY --from=builder /opt/modules/buddy-debug-logs /opt/modules/buddy-debug-logs
 COPY --from=builder /opt/modules/threemf /opt/modules/threemf

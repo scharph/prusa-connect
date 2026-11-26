@@ -8,6 +8,7 @@ services:
       # The version the binary reports. See PCL_BUILD_VERSION in .env.example.
       args:
         BUILD_VERSION: ${PCL_BUILD_VERSION:-}
+        PCL_BUILD_MODE: ${PCL_BUILD_MODE:-fast}
 
     # Named rather than left to compose's `<project>-<service>` default, so CI
     # can build the image once, run the non-root gate against that tag, and then

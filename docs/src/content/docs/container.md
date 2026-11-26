@@ -169,6 +169,13 @@ $ docker compose -f docker-compose.local.yml run --rm --no-deps prusa-connect --
 prusa-connect 0.1.0
 ```
 
+Set `PCL_BUILD_MODE=low-memory` when the default image build uses too much memory. It
+builds each extension UI in sequence and can take longer:
+
+```bash
+PCL_BUILD_MODE=low-memory docker compose -f docker-compose.local.yml build prusa-connect
+```
+
 Then start it. Compose publishes port 8080 and mounts `config/config.yaml` from this folder
 read-only, so that is the file you edit:
 
@@ -574,7 +581,8 @@ published, so add `"123:123/udp"` under `ports` in compose, or a `UDP` port
 
 `PCL_API_PORT` in `.env` moves the published port, so two people can run the stack on different
 ports without editing tracked files. `PCL_BUILD_VERSION` is the version the image's binary
-reports. See `.env.example`.
+reports. `PCL_BUILD_MODE` selects `fast` (the default) or `low-memory` UI builds. See
+`.env.example`.
 
 ## Security settings applied by compose
 
