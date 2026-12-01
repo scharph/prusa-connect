@@ -5,6 +5,7 @@
     SettingsScreen,
   } from '@prusa/connect-ui/shell';
 
+  import { chooseLocale } from '../i18n';
   import type { AppContext } from '../screens';
 
   let { ctx }: { ctx: AppContext } = $props();
@@ -14,5 +15,6 @@
   <SettingsAppearanceScreen
     home={ctx.preferences}
     dashboards={ctx.settings.dashboards}
+    onlanguage={chooseLocale}
   />
 </SettingsScreen>

@@ -11,4 +11,6 @@ export interface SettingsAppearanceScreenProps {
   home: HomeSource;
   /** False on a server that leaves dashboards out, which hides that choice. */
   dashboards?: boolean;
+  /** Takes the language a person picks. Without it the choice is not offered. */
+  onlanguage?: (tag: string) => void;
 }

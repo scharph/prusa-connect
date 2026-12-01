@@ -10,6 +10,7 @@
     CLOCKS,
     formatNumber,
     formatting,
+    locale,
     t,
     TEMPERATURE_UNITS,
     type TemperatureUnit,
@@ -32,7 +33,25 @@
   import { theme, type ThemePreference } from '../../styles/theme.svelte';
   import type { SettingsAppearanceScreenProps } from './types';
 
-  let { home, dashboards = true }: SettingsAppearanceScreenProps = $props();
+  let {
+    home,
+    dashboards = true,
+    onlanguage,
+  }: SettingsAppearanceScreenProps = $props();
+
+  // A language is named in itself, whatever language is on screen.
+  const languageName = (tag: string): string => {
+    try {
+      const name = new Intl.DisplayNames([tag], { type: 'language' }).of(tag);
+      if (name !== undefined) {
+        return name.charAt(0).toLocaleUpperCase(tag) + name.slice(1);
+      }
+    } catch {
+      return tag;
+    }
+
+    return tag;
+  };
 
   const THEME_ICON = {
     system: MonitorIcon,
@@ -151,6 +170,29 @@
 {#snippet lookSection()}
   <div class="flex flex-col gap-section-gap pb-0">
     <div class="grid gap-section-block">
+      {#if onlanguage}
+        <div class="flex flex-col gap-2">
+          <h3 class="text-body font-medium">
+            {t('settingsAppearance.language.label')}
+          </h3>
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            class="flex-wrap"
+            value={locale.current}
+            onValueChange={(next: string) => {
+              if (next) onlanguage(next);
+            }}
+            aria-label={t('settingsAppearance.language.label')}
+          >
+            {#each locale.available as tag (tag)}
+              <ToggleGroupItem value={tag} lang={tag}>
+                {languageName(tag)}
+              </ToggleGroupItem>
+            {/each}
+          </ToggleGroup>
+        </div>
+      {/if}
       <div class="flex flex-col gap-2">
         <h3 class="text-body font-medium">
           {t('settingsAppearance.theme.label')}
